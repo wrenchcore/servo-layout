@@ -33,7 +33,8 @@ type Observer = Box<dyn Fn(WebViewId, Vec<Backdrop>) + Send + Sync>;
 static OBSERVER: OnceLock<Observer> = OnceLock::new();
 
 /// Sets, once per process, what receives each webview's backdrops whenever layout builds its
-/// display list, an empty list included; returns whether it was set now.
+/// display list, an empty list included; returns whether it was set now. While it is set,
+/// WebRender no longer blurs these elements' backdrops: the embedder does.
 pub fn observe(observer: Observer) -> bool {
     OBSERVER.set(observer).is_ok()
 }

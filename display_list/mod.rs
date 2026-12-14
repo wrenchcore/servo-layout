@@ -1895,7 +1895,12 @@ impl<'a> BuilderForBoxFragment<'a> {
             .iter()
             .map(|filter| FilterToWebRender::to_webrender(filter, style))
             .collect();
-        self.observe_backdrop(builder, state, &filters);
+        // An observing embedder blurs what lies under the page itself; WebRender's pass would only blur the page's
+        // transparent backdrop.
+        if builder.backdrops.is_some() {
+            self.observe_backdrop(builder, state, &filters);
+            return;
+        }
 
         let mut common = builder.common_properties(state, self.border_rect, style);
         if let Some(clip_chain_id) = self.border_edge_clip(builder, state, false) {
@@ -1904,16 +1909,13 @@ impl<'a> BuilderForBoxFragment<'a> {
         builder.wr().push_backdrop_filter(&common, &filters, &[]);
     }
 
-    /// Records the element for an embedder observing backdrops, when its filters blur.
+    /// Records the element for the embedder observing backdrops, when its filters blur.
     fn observe_backdrop(
         &self,
         builder: &mut DisplayListBuilder,
         state: &TraversalState,
         filters: &[wr::FilterOp],
     ) {
-        if builder.backdrops.is_none() {
-            return;
-        }
         let blur = filters
             .iter()
             .filter_map(|filter| match filter {
