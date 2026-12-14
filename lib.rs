@@ -37,6 +37,7 @@ pub mod table;
 mod traversal;
 
 pub use cell::ArcRefCell;
+pub use display_list::backdrop;
 pub(crate) use flow::BoxTree;
 pub(crate) use fragment_tree::FragmentTree;
 pub use layout_impl::LayoutFactoryImpl;

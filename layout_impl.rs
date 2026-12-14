@@ -92,6 +92,7 @@ use crate::accessibility::{AccessibilityContext, AccessibilityDamageMap, Accessi
 use crate::context::{CachedImageOrError, ImageResolver, LayoutContext};
 use crate::display_list::{
     DisplayListBuilder, HitTest, PaintTimingHandler, StackingContextTree, TopLayerContents,
+    backdrop,
 };
 use crate::dom::NodeExt;
 use crate::query::{
@@ -1665,7 +1666,7 @@ impl LayoutThread {
             },
         };
 
-        let built_display_list = DisplayListBuilder::build(
+        let (built_display_list, backdrops) = DisplayListBuilder::build(
             stacking_context_tree,
             fragment_tree,
             image_resolver.clone(),
@@ -1705,6 +1706,9 @@ impl LayoutThread {
             &stacking_context_tree.paint_info,
             built_display_list,
         );
+        if let Some(backdrops) = backdrops {
+            backdrop::report(self.webview_id, backdrops);
+        }
 
         let (keys, instance_keys) = self
             .font_context
@@ -1811,6 +1815,7 @@ impl LayoutThread {
 
         self.paint_api
             .send_display_list(self.webview_id, &paint_info, empty_display_list);
+        backdrop::report(self.webview_id, Vec::new());
         self.last_display_list_was_empty.set(true);
         self.have_ever_generated_display_list.set(true);
 

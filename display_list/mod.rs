@@ -71,6 +71,7 @@ use crate::replaced::NaturalSizes;
 use crate::style_ext::{BorderStyleColor, ComputedValuesExt};
 
 mod background;
+pub mod backdrop;
 mod clip;
 mod conversions;
 mod gradient;
@@ -154,6 +155,9 @@ pub(crate) struct DisplayListBuilder<'a> {
     /// Glyphs of the text fragment being built, reused across fragments to avoid
     /// an allocation per fragment.
     glyph_buffer: Vec<GlyphInstance>,
+
+    /// The blurring backdrops built, collected only while an embedder observes them.
+    backdrops: Option<Vec<backdrop::Backdrop>>,
 }
 
 struct InspectorHighlight {
@@ -206,7 +210,7 @@ impl DisplayListBuilder<'_> {
         paint_timing_handler: &mut PaintTimingHandler,
         reflow_statistics: &mut ReflowStatistics,
         frame_focused: bool,
-    ) -> BuiltDisplayList {
+    ) -> (BuiltDisplayList, Option<Vec<backdrop::Backdrop>>) {
         // Build the rest of the display list which inclues all of the WebRender primitives.
         let paint_info = &mut stacking_context_tree.paint_info;
         let pipeline_id = paint_info.pipeline_id;
@@ -252,6 +256,7 @@ impl DisplayListBuilder<'_> {
             shell_background_color,
             frame_focused,
             glyph_buffer: Vec::new(),
+            backdrops: backdrop::observed().then(Vec::new),
         };
 
         // Clear any caret color from previous display list constructions.
@@ -278,8 +283,9 @@ impl DisplayListBuilder<'_> {
 
         PaintTraversal::traverse(&stacking_context_tree.root_stacking_context, &mut builder);
         builder.paint_dom_inspector_highlight();
+        let backdrops = builder.backdrops.take();
 
-        webrender_display_list_builder.end().1
+        (webrender_display_list_builder.end().1, backdrops)
     }
 
     fn wr(&mut self) -> &mut wr::DisplayListBuilder {
@@ -1889,12 +1895,62 @@ impl<'a> BuilderForBoxFragment<'a> {
             .iter()
             .map(|filter| FilterToWebRender::to_webrender(filter, style))
             .collect();
+        self.observe_backdrop(builder, state, &filters);
 
         let mut common = builder.common_properties(state, self.border_rect, style);
         if let Some(clip_chain_id) = self.border_edge_clip(builder, state, false) {
             common.clip_chain_id = clip_chain_id;
         }
         builder.wr().push_backdrop_filter(&common, &filters, &[]);
+    }
+
+    /// Records the element for an embedder observing backdrops, when its filters blur.
+    fn observe_backdrop(
+        &self,
+        builder: &mut DisplayListBuilder,
+        state: &TraversalState,
+        filters: &[wr::FilterOp],
+    ) {
+        if builder.backdrops.is_none() {
+            return;
+        }
+        let blur = filters
+            .iter()
+            .filter_map(|filter| match filter {
+                wr::FilterOp::Blur(width, _) => Some(*width),
+                _ => None,
+            })
+            .fold(0.0, f32::max);
+        if blur <= 0.0 {
+            return;
+        }
+        let transform = builder
+            .paint_info
+            .scroll_tree
+            .cumulative_node_to_root_transform(state.spatial_id);
+        let Some(rect) = crate::query::transform_f32_rectangle(self.border_rect.to_rect(), transform)
+        else {
+            return;
+        };
+        let scale = builder.device_pixel_ratio.get();
+        let radius = self.border_radius();
+        let backdrop = backdrop::Backdrop {
+            x: rect.origin.x * scale,
+            y: rect.origin.y * scale,
+            width: rect.size.width * scale,
+            height: rect.size.height * scale,
+            radii: [
+                radius.top_left.width * scale,
+                radius.top_right.width * scale,
+                radius.bottom_right.width * scale,
+                radius.bottom_left.width * scale,
+            ],
+            blur: blur * scale,
+            opacity: state.accumulated_opacity,
+        };
+        if let Some(backdrops) = builder.backdrops.as_mut() {
+            backdrops.push(backdrop);
+        }
     }
 
     fn build_background(&mut self, builder: &mut DisplayListBuilder, state: &TraversalState) {
